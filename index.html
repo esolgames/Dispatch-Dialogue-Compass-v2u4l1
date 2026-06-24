@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Dispatch Dialogue Compass</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a; /* slate-900 */
+            color: #f8fafc;
+            touch-action: none; /* Critical: Prevent pull-to-refresh and scrolling while dragging */
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+
+        .font-mono-disp {
+            font-family: 'Share Tech Mono', monospace;
+        }
+
+        /* --- STREAMING_CHUNK: Layout & UI Styling --- */
+
+        .dispatcher-ui {
+            background: radial-gradient(circle at 50% 0%, #1e293b, #0f172a);
+            box-shadow: inset 0 0 50px rgba(0,0,0,0.8);
+        }
+
+        /* Target Buttons (Compass Points) */
+        .compass-target {
+            position: absolute;
+            background-color: #334155; /* slate-700 */
+            border: 2px solid #475569;
+            border-radius: 1rem;
+            padding: 1rem;
+            text-align: center;
+            font-weight: bold;
+            color: #cbd5e1;
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            z-index: 10;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .target-top { top: 20px; left: 50%; transform: translateX(-50%); width: 80%; max-width: 250px; }
+        .target-left { left: 10px; top: 50%; transform: translateY(-50%); width: 120px; height: 120px; }
+        .target-right { right: 10px; top: 50%; transform: translateY(-50%); width: 120px; height: 120px; }
+
+        .compass-target.active-target {
+            transform: scale(1.1);
+            background-color: #0ea5e9; /* sky-500 */
+            border-color: #38bdf8;
+            color: white;
+            box-shadow: 0 0 20px rgba(14, 165, 233, 0.5);
+            z-index: 20;
+        }
+        
+        /* Adjust transforms for centered targets when active to maintain centering */
+        .target-top.active-target { transform: translateX(-50%) scale(1.1); }
+        .target-left.active-target { transform: translateY(-50%) scale(1.1); }
+        .target-right.active-target { transform: translateY(-50%) scale(1.1); }
+
+        /* The Draggable Question Card */
+        .question-card {
+            background-color: #f8fafc;
+            color: #0f172a;
+            border: 4px solid #cbd5e1;
+            border-radius: 1.5rem;
+            padding: 1.5rem;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: 250px;
+            text-align: center;
+            font-weight: 800;
+            font-size: 1.25rem;
+            cursor: grab;
+            user-select: none;
+            z-index: 50;
+            /* Start centered */
+            transform: translate(-50%, -50%);
+            /* We handle motion via inline style left/top, but use transform for centering offset */
+            will-change: left, top; 
+        }
+
+        .question-card:active {
+            cursor: grabbing;
+            box-shadow: 0 15px 30px rgba(0,0,0,0.6);
+        }
+
+        .question-card.returning {
+            transition: left 0.4s cubic-bezier(0.34, 1.56, 0.64, 1), top 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        /* --- STREAMING_CHUNK: Animations --- */
+
+        /* Equalizer Animation for Mic/Audio Playing */
+        .eq-bar {
+            width: 4px;
+            background-color: #38bdf8; /* sky-400 */
+            border-radius: 2px;
+            transform-origin: bottom;
+            transform: scaleY(0.2);
+            transition: transform 0.1s ease;
+        }
+        @keyframes eq-play {
+            0% { transform: scaleY(0.2); }
+            50% { transform: scaleY(1); }
+            100% { transform: scaleY(0.2); }
+        }
+        .is-playing .eq-bar { animation: eq-play 0.5s infinite; }
+        .is-playing .eq-bar:nth-child(1) { animation-duration: 0.4s; }
+        .is-playing .eq-bar:nth-child(2) { animation-duration: 0.7s; animation-delay: 0.1s; }
+        .is-playing .eq-bar:nth-child(3) { animation-duration: 0.5s; animation-delay: 0.2s; }
+        .is-playing .eq-bar:nth-child(4) { animation-duration: 0.6s; animation-delay: 0.1s; }
+
+        /* Error Shake */
+        @keyframes shake {
+            0%, 100% { transform: translate(-50%, -50%) translateX(0); }
+            20% { transform: translate(-50%, -50%) translateX(-10px); }
+            40% { transform: translate(-50%, -50%) translateX(10px); }
+            60% { transform: translate(-50%, -50%) translateX(-10px); }
+            80% { transform: translate(-50%, -50%) translateX(10px); }
+        }
+        .shake-error {
+            animation: shake 0.4s ease-in-out;
+            background-color: #fef2f2 !important;
+            border-color: #ef4444 !important;
+            color: #ef4444 !important;
+        }
+
+        /* Radar scan line background effect */
+        .scan-line {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 2px;
+            background-color: rgba(56, 189, 248, 0.3);
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+            animation: scan 4s linear infinite;
+            pointer-events: none;
+            z-index: 5;
+        }
+        @keyframes scan {
+            0% { top: 0; opacity: 0; }
+            10% { opacity: 1; }
+            90% { opacity: 1; }
+            100% { top: 100%; opacity: 0; }
+        }
+
+    </style>
+</head>
+<body class="p-2 sm:p-4 gap-4 flex flex-col items-center">
+
+    <!-- Header / HUD -->
+    <header class="w-full max-w-lg bg-slate-800 border-b-4 border-slate-700 rounded-xl p-4 flex justify-between items-center shadow-lg shrink-0 z-20">
+        <div class="flex items-center gap-3 text-sky-400">
+            <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"></path></svg>
+            <div>
+                <h1 class="font-bold text-lg sm:text-xl tracking-tight leading-none">DISPATCH LOG</h1>
+                <span class="text-xs font-mono-disp text-slate-400">UNIT 4 COMMS</span>
+            </div>
+        </div>
+        <div class="bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-700 font-mono-disp text-emerald-400">
+            LOC: <span id="progress-text">1/5</span>
+        </div>
+    </header>
+
+    <!-- Communications Audio Panel -->
+    <div class="w-full max-w-lg bg-slate-800 rounded-xl p-4 shadow-md border border-slate-700 shrink-0 z-20 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+            <div id="caller-avatar" class="text-3xl bg-slate-700 rounded-full w-12 h-12 flex items-center justify-center border-2 border-slate-600">
+                👨🏽‍🔧
+            </div>
+            <div>
+                <p id="caller-name" class="text-sm font-bold text-slate-200">Hamid</p>
+                <p class="text-[10px] text-slate-400 font-mono-disp uppercase tracking-widest">Incoming Trans.</p>
+            </div>
+        </div>
+
+        <button id="btn-play-audio" class="flex items-center justify-center w-12 h-12 rounded-full bg-sky-600 hover:bg-sky-500 text-white shadow-lg transition-transform active:scale-95 focus:outline-none relative">
+            <svg class="w-6 h-6 ml-1 z-10" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"></path></svg>
+            <div class="absolute bottom-2 left-0 w-full flex justify-center gap-1 h-3 px-3 opacity-0 transition-opacity" id="audio-eq">
+                <div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div>
+            </div>
+        </button>
+    </div>
+
+    <!-- Main Workspace (The Compass) -->
+    <main class="flex-1 w-full max-w-lg mx-auto relative rounded-3xl dispatcher-ui border-4 border-slate-800 overflow-hidden mt-2">
+        <div class="scan-line"></div>
+
+        <!-- Target Zones -->
+        <div id="target-top" class="compass-target target-top" data-slot="top">Option 1</div>
+        <div id="target-left" class="compass-target target-left" data-slot="left">Option 2</div>
+        <div id="target-right" class="compass-target target-right" data-slot="right">Option 3</div>
+
+        <!-- Draggable Question Card -->
+        <div id="question-card" class="question-card">
+            <div class="text-xs text-sky-600 font-mono-disp mb-2 uppercase tracking-widest">Identify</div>
+            <span id="question-text">Question loads here...</span>
+            <div class="mt-4 text-[10px] text-slate-400 font-normal uppercase tracking-widest animate-pulse">Drag to answer</div>
+        </div>
+
+    </main>
+
+    <!-- Success / Game Over Modal -->
+    <div id="status-modal" class="fixed inset-0 bg-slate-900/90 z-50 hidden items-center justify-center p-4 backdrop-blur-sm">
+        <div class="bg-slate-800 border-2 border-sky-500 rounded-2xl p-8 max-w-sm w-full text-center shadow-[0_0_40px_rgba(56,189,248,0.2)]" id="modal-content">
+            <div id="modal-icon" class="text-6xl mb-4">📍</div>
+            <h2 id="modal-title" class="text-2xl font-mono-disp font-bold text-white mb-2">Logs Updated</h2>
+            <p id="modal-desc" class="text-slate-400 mb-8">All dispatch locations and details have been accurately recorded.</p>
+            <button onclick="location.reload()" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-3 px-6 rounded-xl transition-colors font-mono-disp tracking-widest">
+                NEXT SHIFT
+            </button>
+        </div>
+    </div>
+
+    <!-- --- STREAMING_CHUNK: Game Logic & Audio Synthesis --- -->
+    <script>
+        // --- GAME DATA ---
+        // Based on Conversation A (Hamid/Ricardo) and Conversation B (Susanna)
+        const dispatchData = [
+            {
+                caller: "Ricardo",
+                avatar: "👨🏽‍🔧",
+                audioText: "There's an emergency! Hamid had an accident at work.",
+                question: "Who had an accident?",
+                options: ["Ricardo", "Susanna", "Hamid"],
+                correctAnswer: "Hamid"
+            },
+            {
+                caller: "Ricardo",
+                avatar: "👨🏽‍🔧",
+                audioText: "There's an emergency! Hamid had an accident at work.",
+                question: "Where did the accident happen?",
+                options: ["At home", "At work", "At school"],
+                correctAnswer: "At work"
+            },
+            {
+                caller: "Dispatcher",
+                avatar: "🎧",
+                audioText: "Susanna is currently at the hospital on 53rd Street. She sprained her ankle.",
+                question: "Where is Susanna right now?",
+                options: ["At home", "At work", "At the hospital"],
+                correctAnswer: "At the hospital"
+            },
+            {
+                caller: "Dispatcher",
+                avatar: "🎧",
+                audioText: "Susanna is currently at the hospital on 53rd Street. She sprained her ankle.",
+                question: "What happened to Susanna?",
+                options: ["She broke her arm.", "She sprained her ankle.", "She broke her leg."],
+                correctAnswer: "She sprained her ankle."
+            },
+            {
+                caller: "Dispatcher",
+                avatar: "🎧",
+                audioText: "Susanna is currently at the hospital on 53rd Street. She sprained her ankle.",
+                question: "Where is the hospital?",
+                options: ["On Pine Street", "On 15th Street", "On 53rd Street"],
+                correctAnswer: "On 53rd Street"
+            }
+        ];
+
+        let currentIndex = 0;
+        let isAnimating = false;
+
+        // DOM Elements
+        const callerNameEl = document.getElementById('caller-name');
+        const callerAvatarEl = document.getElementById('caller-avatar');
+        const progressText = document.getElementById('progress-text');
+        
+        const questionCard = document.getElementById('question-card');
+        const questionText = document.getElementById('question-text');
+        const targetTop = document.getElementById('target-top');
+        const targetLeft = document.getElementById('target-left');
+        const targetRight = document.getElementById('target-right');
+        
+        const btnPlayAudio = document.getElementById('btn-play-audio');
+        const audioEq = document.getElementById('audio-eq');
+
+        const targets = [targetTop, targetLeft, targetRight];
+        let correctTargetEl = null;
+
+        // --- AUDIO SYSTEM ---
+        let audioCtx = null;
+        const synth = window.speechSynthesis;
+        let ttsVoice = null;
+
+        function initAudio() {
+            if (!audioCtx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContext();
+            }
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function setupVoice() {
+            const voices = synth.getVoices();
+            ttsVoice = voices.find(v => v.lang === 'en-US' && v.name.includes('Google')) || voices.find(v => v.lang.startsWith('en'));
+        }
+        if (speechSynthesis.onvoiceschanged !== undefined) {
+            speechSynthesis.onvoiceschanged = setupVoice;
+        }
+
+        function playPopSound() {
+            initAudio();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(600, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(1200, audioCtx.currentTime + 0.05);
+            gain.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.5, audioCtx.currentTime + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            osc.start(audioCtx.currentTime);
+            osc.stop(audioCtx.currentTime + 0.1);
+        }
+
+        function playErrorSound() {
+            initAudio();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(90, audioCtx.currentTime + 0.2);
+            gain.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.4, audioCtx.currentTime + 0.05);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+            osc.start(audioCtx.currentTime);
+            osc.stop(audioCtx.currentTime + 0.2);
+        }
+
+        function playWinSound() {
+            initAudio();
+            const notes = [523.25, 659.25, 783.99, 1046.50]; 
+            notes.forEach((freq, i) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.type = 'triangle';
+                osc.frequency.value = freq;
+                const startTime = audioCtx.currentTime + (i * 0.1);
+                gain.gain.setValueAtTime(0, startTime);
+                gain.gain.linearRampToValueAtTime(0.3, startTime + 0.05);
+                gain.gain.exponentialRampToValueAtTime(0.01, startTime + 0.4);
+                osc.start(startTime);
+                osc.stop(startTime + 0.4);
+            });
+        }
+
+
+        // --- STREAMING_CHUNK: Core Logic & Drag Handling ---
+
+        function initGame() {
+            btnPlayAudio.addEventListener('click', playDispatchAudio);
+            
+            // Re-center card initially
+            resetCardPosition(true);
+            
+            loadLevel(currentIndex);
+            setupDragAndDrop();
+        }
+
+        function loadLevel(index) {
+            if (index >= dispatchData.length) {
+                showEndScreen();
+                return;
+            }
+
+            const data = dispatchData[index];
+            isAnimating = false;
+
+            // Update UI
+            progressText.innerText = `${index + 1}/${dispatchData.length}`;
+            callerNameEl.innerText = data.caller;
+            callerAvatarEl.innerText = data.avatar;
+            questionText.innerText = data.question;
+
+            // Randomize and assign options to targets
+            const shuffledOptions = [...data.options].sort(() => Math.random() - 0.5);
+            
+            targetTop.innerText = shuffledOptions[0];
+            targetLeft.innerText = shuffledOptions[1];
+            targetRight.innerText = shuffledOptions[2];
+
+            // Identify correct target DOM element
+            correctTargetEl = targets.find(t => t.innerText === data.correctAnswer);
+
+            // Auto-play audio
+            setTimeout(playDispatchAudio, 500);
+        }
+
+        function playDispatchAudio() {
+            if (synth.speaking || isAnimating) return;
+            initAudio(); // For iOS
+            
+            const data = dispatchData[currentIndex];
+            const utterance = new SpeechSynthesisUtterance(data.audioText);
+            if (ttsVoice) utterance.voice = ttsVoice;
+            // Slight adjustments to make it sound like a radio dispatch
+            utterance.rate = 1.1; 
+            utterance.pitch = 0.9;
+
+            utterance.onstart = () => {
+                btnPlayAudio.classList.add('is-playing');
+                audioEq.classList.remove('opacity-0');
+                btnPlayAudio.querySelector('svg').classList.add('opacity-0');
+            };
+
+            utterance.onend = () => {
+                btnPlayAudio.classList.remove('is-playing');
+                audioEq.classList.add('opacity-0');
+                btnPlayAudio.querySelector('svg').classList.remove('opacity-0');
+            };
+
+            synth.speak(utterance);
+        }
+
+        function setupDragAndDrop() {
+            let startX, startY, currentX, currentY;
+            let activeTarget = null;
+            let isDragging = false;
+            
+            // The container acts as our relative bounds
+            const container = document.querySelector('.dispatcher-ui');
+
+            const getPointer = (e) => {
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                return { x: clientX, y: clientY };
+            };
+
+            const onStart = (e) => {
+                if (isAnimating) return;
+                e.preventDefault(); // Prevent native drag/scroll
+                initAudio();
+
+                isDragging = true;
+                const pointer = getPointer(e);
+                startX = pointer.x;
+                startY = pointer.y;
+
+                // Grab current inline left/top or default to 50%
+                currentX = parseFloat(questionCard.style.left) || 50;
+                currentY = parseFloat(questionCard.style.top) || 50;
+
+                questionCard.classList.remove('returning');
+                
+                // Dim targets initially
+                targets.forEach(t => t.classList.remove('active-target'));
+            };
+
+            const onMove = (e) => {
+                if (!isDragging) return;
+                e.preventDefault();
+
+                const pointer = getPointer(e);
+                
+                // Calculate movement in pixels, convert to percentage of container
+                const dx = pointer.x - startX;
+                const dy = pointer.y - startY;
+                
+                const percentX = (dx / container.clientWidth) * 100;
+                const percentY = (dy / container.clientHeight) * 100;
+
+                // Update position (using left/top for layout flow, translate(-50%,-50%) centers it)
+                questionCard.style.left = `${currentX + percentX}%`;
+                questionCard.style.top = `${currentY + percentY}%`;
+
+                checkTargetOverlap();
+            };
+
+            const onEnd = (e) => {
+                if (!isDragging) return;
+                isDragging = false;
+                
+                activeTarget = getActiveTarget();
+
+                if (activeTarget) {
+                    handleDrop(activeTarget);
+                } else {
+                    resetCardPosition(false);
+                }
+                
+                // Clear target highlights
+                targets.forEach(t => t.classList.remove('active-target'));
+            };
+
+            // Helpers for overlap detection
+            function checkTargetOverlap() {
+                let found = getActiveTarget();
+                
+                targets.forEach(t => {
+                    if (t === found) {
+                        t.classList.add('active-target');
+                    } else {
+                        t.classList.remove('active-target');
+                    }
+                });
+            }
+
+            function getActiveTarget() {
+                const cardRect = questionCard.getBoundingClientRect();
+                const cardCenter = {
+                    x: cardRect.left + cardRect.width / 2,
+                    y: cardRect.top + cardRect.height / 2
+                };
+
+                let found = null;
+                targets.forEach(t => {
+                    const tRect = t.getBoundingClientRect();
+                    // Simple bounding box collision using center of card
+                    if (cardCenter.x > tRect.left && cardCenter.x < tRect.right &&
+                        cardCenter.y > tRect.top && cardCenter.y < tRect.bottom) {
+                        found = t;
+                    }
+                });
+                return found;
+            }
+
+            // Bind Events
+            questionCard.addEventListener('mousedown', onStart);
+            document.addEventListener('mousemove', onMove, {passive: false});
+            document.addEventListener('mouseup', onEnd);
+
+            questionCard.addEventListener('touchstart', onStart, {passive: false});
+            document.addEventListener('touchmove', onMove, {passive: false});
+            document.addEventListener('touchend', onEnd);
+        }
+
+        function handleDrop(target) {
+            isAnimating = true;
+
+            if (target === correctTargetEl) {
+                // SUCCESS
+                playPopSound();
+                
+                // Snap visually to the target
+                questionCard.classList.add('returning');
+                
+                // Calculate percentage position of the target relative to container
+                // This is a rough estimation based on classes
+                if (target.dataset.slot === 'top') {
+                    questionCard.style.top = '15%';
+                    questionCard.style.left = '50%';
+                } else if (target.dataset.slot === 'left') {
+                    questionCard.style.top = '50%';
+                    questionCard.style.left = '20%';
+                } else {
+                    questionCard.style.top = '50%';
+                    questionCard.style.left = '80%';
+                }
+                
+                // Briefly turn card green
+                const originalBg = questionCard.style.backgroundColor;
+                questionCard.style.backgroundColor = '#10b981'; // emerald-500
+                questionCard.style.color = '#fff';
+                questionCard.style.borderColor = '#059669';
+
+                setTimeout(() => {
+                    // Reset card visuals
+                    questionCard.style.backgroundColor = originalBg;
+                    questionCard.style.color = '#0f172a';
+                    questionCard.style.borderColor = '#cbd5e1';
+                    
+                    resetCardPosition(true); // Snap back to center instantly
+                    
+                    currentIndex++;
+                    loadLevel(currentIndex);
+                }, 800);
+
+            } else {
+                // ERROR
+                playErrorSound();
+                
+                // Snap back to center with class 'returning' for smooth animation
+                resetCardPosition(false);
+                
+                questionCard.classList.add('shake-error');
+                setTimeout(() => {
+                    questionCard.classList.remove('shake-error');
+                    isAnimating = false;
+                }, 400);
+            }
+        }
+
+        function resetCardPosition(instant) {
+            if (instant) {
+                questionCard.classList.remove('returning');
+            } else {
+                questionCard.classList.add('returning');
+            }
+            questionCard.style.left = '50%';
+            questionCard.style.top = '50%';
+        }
+
+        function showEndScreen() {
+            playWinSound();
+            const modal = document.getElementById('status-modal');
+            const content = document.getElementById('modal-content');
+            
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            
+            setTimeout(() => {
+                content.classList.remove('scale-95');
+                content.classList.add('scale-100');
+            }, 50);
+        }
+
+        // Boot
+        window.onload = () => {
+            // Overlay to handle initial user interaction for audio context on mobile
+            const startBtn = document.createElement('button');
+            startBtn.className = "fixed inset-0 w-full h-full bg-slate-900/90 backdrop-blur-sm z-[100] flex flex-col items-center justify-center text-white font-mono-disp text-2xl tracking-widest";
+            startBtn.innerHTML = "<span class='mb-6 text-7xl bg-slate-800 rounded-full p-6 shadow-[0_0_30px_rgba(14,165,233,0.5)]'>📡</span><span class='bg-sky-600 px-8 py-4 rounded-full shadow-lg'>START SHIFT</span>";
+            startBtn.onclick = () => {
+                startBtn.remove();
+                initAudio();
+                let dummy = new SpeechSynthesisUtterance('');
+                synth.speak(dummy);
+                initGame();
+            };
+            document.body.appendChild(startBtn);
+        };
+
+    </script>
+</body>
+</html>
